@@ -351,6 +351,12 @@ def cmd_bundle(args):
     return 0
 
 
+def is_newest(version, tags):
+    """True when no release tag (nim-x.y.z or nim-x.y.z-rN) names a higher version than this one: only then it is marked Latest."""
+    seen = [m.group(1) for m in (re.fullmatch(r"nim-(\d+\.\d+\.\d+)(?:-r\d+)?", tag) for tag in tags) if m]
+    return all(version_key(v) <= version_key(version) for v in seen)
+
+
 def release_files(folder):
     return sorted(p for p in Path(folder).iterdir() if p.is_file())
 
@@ -369,8 +375,11 @@ def cmd_publish(args):
     tag = release_tag(args.version)
     notes = (f"Nim {args.version}: the compiler and nimble as deb, rpm and AppImage (amd64, arm64), built from the source archive "
              f"whose SHA-256 is the one nim-lang.org publishes. Verify a file: `gh attestation verify FILE --repo {repo}`.")
+    listed = subprocess.run(["gh", "release", "list", "--repo", repo, "--limit", "200", "--json", "tagName"],
+                            capture_output=True, text=True, check=True).stdout
+    newest = is_newest(args.version, [item["tagName"] for item in json.loads(listed)])  # an older line must not take Latest
     run(["gh", "release", "create", tag, "--repo", repo, "--target", need("GITHUB_SHA"), "--title", f"Nim {args.version}",
-         "--notes", notes, "--", *files])
+         "--notes", notes, f"--latest={'true' if newest else 'false'}", "--", *files])
     return 0
 
 
