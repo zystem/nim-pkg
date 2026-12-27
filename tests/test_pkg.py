@@ -174,3 +174,12 @@ def test_check_makes_the_folder_for_dpkg_deb(tmp_path, monkeypatch):
 
 def test_release_tag_has_the_release_number():
     assert pkg.release_tag("2.4.2") == f"nim-2.4.2-r{pkg.PKG_RELEASE}"
+
+
+def test_only_the_newest_version_is_latest():
+    tags = ["nim-2.4.4-r2", "nim-2.4.2-r2", "nim-2.4.2", "nim-1.6.20-r2", "other"]
+    assert pkg.is_newest("2.4.4", tags)
+    assert pkg.is_newest("2.4.6", tags)
+    assert not pkg.is_newest("2.2.14", tags)
+    assert not pkg.is_newest("1.6.20", tags)
+    assert pkg.is_newest("1.6.20", [])
