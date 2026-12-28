@@ -183,3 +183,16 @@ def test_only_the_newest_version_is_latest():
     assert not pkg.is_newest("2.2.14", tags)
     assert not pkg.is_newest("1.6.20", tags)
     assert pkg.is_newest("1.6.20", [])
+
+
+def test_container_runs_the_step_as_the_user_with_the_source_mounted():
+    cmd = pkg.container_cmd(Path("/w/nim-1.6.20"), ["./koch", "boot", "-d:release"], 1000, 1001)
+    assert cmd[:4] == ["docker", "run", "--rm", "--user"] and cmd[4] == "1000:1001"
+    assert ["-v", "/w/nim-1.6.20:/src", "-w", "/src", pkg.BUILD_IMAGE] == cmd[7:12]
+    assert cmd[-3:] == ["./koch", "boot", "-d:release"]
+    assert "sh" not in cmd[:-3] and "-c" not in cmd
+
+
+def test_rocky9_image_is_pinned_by_digest():
+    assert "@sha256:" in pkg.ROCKY9
+    assert pkg.PKG_RELEASE == 3
