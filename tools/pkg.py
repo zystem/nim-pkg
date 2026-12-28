@@ -27,7 +27,7 @@ TIMEOUT = 3600
 USER_AGENT = "nim-pkg-ci"
 ARCHES = ("amd64", "arm64")
 TOOLS = ("nim", "nimble", "nimgrep", "nimpretty", "nimsuggest")
-PKG_RELEASE = 2                      # the release number of the packages of one Nim version; raise it for a change of the packaging
+PKG_RELEASE = 3                      # the release number of the packages of one Nim version; raise it for a change of the packaging
 PREFIX = "/opt/nim"                  # where the packages put the tree
 KEEP = ("bin", "config", "lib", "compiler", "copying.txt")  # of the built tree; nim finds lib/ and config/ from bin/
 # Tools that run in the build, by version and SHA-256 (from the release pages of the projects).
@@ -41,6 +41,9 @@ APPIMAGETOOL = {
     "amd64": ("appimagetool-x86_64.AppImage", "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0", "x86_64"),
     "arm64": ("appimagetool-aarch64.AppImage", "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158", "aarch64"),
 }
+# The tree is built in a container with an old glibc (tools/build/Dockerfile) and the packages are tried on a system with glibc 2.34.
+BUILD_IMAGE = "nim-pkg-build"
+ROCKY9 = "rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4"
 RPM_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
 
 
@@ -135,6 +138,12 @@ def cmd_plan(_args):
 
 # ---- the tree ---------------------------------------------------------------------------------
 
+def container_cmd(src, cmd, uid, gid):
+    """The docker command that runs cmd in BUILD_IMAGE with the source folder as the working directory (as the user, not root)."""
+    return ["docker", "run", "--rm", "--user", f"{uid}:{gid}", "-e", "HOME=/tmp", "-v", f"{src}:/src", "-w", "/src", BUILD_IMAGE,
+            *[str(c) for c in cmd]]
+
+
 def build_tree(version, work):
     """Build Nim from the source archive in work; return the folder of the built tree."""
     work = Path(work)
@@ -146,10 +155,10 @@ def build_tree(version, work):
     with tarfile.open(archive) as tar:
         tar.extractall(work, filter="data")
     src = work / f"nim-{version}"
-    run(["sh", "build.sh"], cwd=src)
-    run([src / "bin" / "nim", "c", "koch"], cwd=src)
-    run([src / "koch", "boot", "-d:release"], cwd=src)
-    run([src / "koch", "tools", "-d:release"], cwd=src)
+    run(["docker", "build", "--tag", BUILD_IMAGE, "--", Path(__file__).resolve().parent / "build"])
+    uid, gid = os.getuid(), os.getgid()
+    for step in (["sh", "build.sh"], ["bin/nim", "c", "koch"], ["./koch", "boot", "-d:release"], ["./koch", "tools", "-d:release"]):
+        run(container_cmd(src, step, uid, gid))
     return src
 
 
@@ -315,6 +324,9 @@ def cmd_check(args):
         link = root / "usr" / "bin" / "nim"
         results.append(("deb: /usr/bin/nim links to the tree", link.is_symlink() and os.readlink(link) == f"{PREFIX}/bin/nim",
                         str(os.readlink(link) if link.is_symlink() else "no link")))
+        # glibc 2.34 (Rocky 9): the nim of the deb must start there too
+        results.append(check_one("deb: nim --version on glibc 2.34 (Rocky 9)", [
+            "docker", "run", "--rm", "-v", f"{root / PREFIX.lstrip('/')}:{PREFIX}:ro", ROCKY9, f"{PREFIX}/bin/nim", "--version"], version))
     rpms = sorted(out.glob("nim-*.rpm"))
     results.append(("rpm present", len(rpms) == 1, str(rpms)))
     if len(rpms) == 1:  # the rpm is not run (no rpm tools on the runner): only its lead is checked
