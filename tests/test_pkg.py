@@ -196,8 +196,8 @@ def test_container_runs_the_step_as_the_user_with_the_source_mounted():
     assert "sh" not in cmd[:-3] and "-c" not in cmd
 
 
-def test_rocky9_image_is_pinned_by_digest():
-    assert "@sha256:" in pkg.ROCKY9
+def test_alma9_image_is_pinned_by_digest():
+    assert "@sha256:" in pkg.ALMA9
     assert pkg.PKG_RELEASE >= 3
 
 
