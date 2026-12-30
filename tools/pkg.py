@@ -27,7 +27,7 @@ TIMEOUT = 3600
 USER_AGENT = "nim-pkg-ci"
 ARCHES = ("amd64", "arm64")
 TOOLS = ("nim", "nimble", "nimgrep", "nimpretty", "nimsuggest")
-PKG_RELEASE = 3                      # the release number of the packages of one Nim version; raise it for a change of the packaging
+PKG_RELEASE = 4                      # the release number of the packages of one Nim version; raise it for a change of the packaging
 PREFIX = "/opt/nim"                  # where the packages put the tree
 KEEP = ("bin", "config", "lib", "compiler", "copying.txt")  # of the built tree; nim finds lib/ and config/ from bin/
 # Tools that run in the build, by version and SHA-256 (from the release pages of the projects).
@@ -41,6 +41,9 @@ APPIMAGETOOL = {
     "amd64": ("appimagetool-x86_64.AppImage", "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0", "x86_64"),
     "arm64": ("appimagetool-aarch64.AppImage", "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158", "aarch64"),
 }
+# nimgrep is built again with libpcre (version 1) linked in, so that it runs where libpcre.so is not installed (Fedora 45, AlmaLinux 10).
+NIMGREP_BUILD = ["bin/nim", "c", "-d:release", "-d:usePcreHeader", "--passL:/usr/lib64/libpcre.a", "--nimcache:/tmp/nimgrep-nimcache",
+                 "-o:bin/nimgrep", "tools/nimgrep.nim"]
 # The tree is built in a container with an old glibc (tools/build/Dockerfile) and the packages are tried on a system with glibc 2.34.
 BUILD_IMAGE = "nim-pkg-build"
 ROCKY9 = "rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4"
@@ -157,9 +160,14 @@ def build_tree(version, work):
     src = work / f"nim-{version}"
     run(["docker", "build", "--tag", BUILD_IMAGE, "--", Path(__file__).resolve().parent / "build"])
     uid, gid = os.getuid(), os.getgid()
-    for step in (["sh", "build.sh"], ["bin/nim", "c", "koch"], ["./koch", "boot", "-d:release"], ["./koch", "tools", "-d:release"]):
+    for step in (["sh", "build.sh"], ["bin/nim", "c", "koch"], ["./koch", "boot", "-d:release"], ["./koch", "tools", "-d:release"], NIMGREP_BUILD):
         run(container_cmd(src, step, uid, gid))
     return src
+
+
+def nimgrep_is_static(path):
+    """True when nimgrep has no dlopen name of libpcre in it (the usual build has the string "libpcre.so(.3|.1|)")."""
+    return b"libpcre.so" not in Path(path).read_bytes()
 
 
 def stage(src, dest):
@@ -177,6 +185,8 @@ def stage(src, dest):
     for tool in TOOLS:
         if not (dest / "bin" / tool).is_file():
             raise SystemExit(f"the built tree has no bin/{tool}")
+    if not nimgrep_is_static(dest / "bin" / "nimgrep"):
+        raise SystemExit("bin/nimgrep loads libpcre.so at run time: it was not built with libpcre linked in")
     for junk in ("bin/nim_dbg",):
         (dest / junk).unlink(missing_ok=True)
 
@@ -202,7 +212,7 @@ def nfpm_config(version, arch, tree):
         "license: MIT",
         "depends: [gcc]",
         "recommends: [git, ca-certificates]",
-        # nimgrep and std/re load libpcre (version 1) at run time
+        # std/re of a program that is compiled with this nim loads libpcre (version 1) at run time (nimgrep has it linked in)
         "overrides:",
         "  deb:",
         "    recommends: [git, ca-certificates, libpcre3]",
@@ -310,10 +320,18 @@ def check_one(name, cmd, version):
     return name, ok, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}".strip()
 
 
+def check_nimgrep(name, cmd, env=None):
+    """Run nimgrep on a file with one matching line: it must print "1 matches" (a nimgrep without libpcre prints an error)."""
+    done = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=600, check=False, env=env)
+    return name, done.returncode == 0 and "1 matches" in done.stdout, f"exit {done.returncode}\n{done.stdout}\n{done.stderr}".strip()
+
+
 def cmd_check(args):
     """Run nim from the deb (unpacked with dpkg-deb) and from the AppImage. The rpm is not run: only its lead is checked."""
     version, out, work = args.version, Path(args.out).resolve(), Path(args.work).resolve()
     results = []
+    work.mkdir(parents=True, exist_ok=True)
+    (work / "sample.txt").write_text("hello pcre World\nsecond line\n", encoding="utf-8")  # one line that nimgrep -i PCRE finds
     debs = sorted(out.glob("nim_*.deb"))
     results.append(("deb present", len(debs) == 1, str(debs)))
     if len(debs) == 1:
@@ -327,6 +345,11 @@ def cmd_check(args):
         # glibc 2.34 (Rocky 9): the nim of the deb must start there too
         results.append(check_one("deb: nim --version on glibc 2.34 (Rocky 9)", [
             "docker", "run", "--rm", "-v", f"{root / PREFIX.lstrip('/')}:{PREFIX}:ro", ROCKY9, f"{PREFIX}/bin/nim", "--version"], version))
+        tree = root / PREFIX.lstrip("/")
+        results.append(("deb: nimgrep has libpcre linked in", nimgrep_is_static(tree / "bin" / "nimgrep"), "libpcre.so named in bin/nimgrep"))
+        results.append(check_nimgrep("deb: nimgrep finds a string", [tree / "bin" / "nimgrep", "-i", "PCRE", work / "sample.txt"]))
+        results.append(check_nimgrep("deb: nimgrep finds a string on glibc 2.34 (Rocky 9)", [
+            "docker", "run", "--rm", "-v", f"{tree}:{PREFIX}:ro", "-v", f"{work}:/w:ro", ROCKY9, f"{PREFIX}/bin/nimgrep", "-i", "PCRE", "/w/sample.txt"]))
     rpms = sorted(out.glob("nim-*.rpm"))
     results.append(("rpm present", len(rpms) == 1, str(rpms)))
     if len(rpms) == 1:  # the rpm is not run (no rpm tools on the runner): only its lead is checked
@@ -335,6 +358,11 @@ def cmd_check(args):
     results.append(("AppImage present", len(images) == 1, str(images)))
     if len(images) == 1:
         results.append(check_one("AppImage: nim --version", [images[0], "--version"], version))
+        link = work / "nimgrep"  # the AppImage starts the tool that it was called by
+        link.unlink(missing_ok=True)
+        link.symlink_to(images[0])
+        results.append(check_nimgrep("AppImage: nimgrep finds a string", [link, "-i", "PCRE", work / "sample.txt"],
+                                     dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")))
     for name, ok, detail in results:
         print(f"[{'ok' if ok else 'FAIL'}] {name}" + ("" if ok else f"\n{detail}"))
     if args.junit:
