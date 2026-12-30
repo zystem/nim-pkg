@@ -46,7 +46,7 @@ NIMGREP_BUILD = ["bin/nim", "c", "-d:release", "-d:usePcreHeader", "--passL:/usr
                  "-o:bin/nimgrep", "tools/nimgrep.nim"]
 # The tree is built in a container with an old glibc (tools/build/Dockerfile) and the packages are tried on a system with glibc 2.34.
 BUILD_IMAGE = "nim-pkg-build"
-ROCKY9 = "rockylinux:9@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4"
+ALMA9 = "ghcr.io/almalinux/almalinux:9@sha256:b47d8370be0b2981b257c5ecbb02ead92be6c9a248502e84de149ee51c1eaf2f"
 RPM_ARCH = {"amd64": "x86_64", "arm64": "aarch64"}
 
 
@@ -342,14 +342,14 @@ def cmd_check(args):
         link = root / "usr" / "bin" / "nim"
         results.append(("deb: /usr/bin/nim links to the tree", link.is_symlink() and os.readlink(link) == f"{PREFIX}/bin/nim",
                         str(os.readlink(link) if link.is_symlink() else "no link")))
-        # glibc 2.34 (Rocky 9): the nim of the deb must start there too
-        results.append(check_one("deb: nim --version on glibc 2.34 (Rocky 9)", [
-            "docker", "run", "--rm", "-v", f"{root / PREFIX.lstrip('/')}:{PREFIX}:ro", ROCKY9, f"{PREFIX}/bin/nim", "--version"], version))
+        # glibc 2.34 (Alma 9): the nim of the deb must start there too
+        results.append(check_one("deb: nim --version on glibc 2.34 (Alma 9)", [
+            "docker", "run", "--rm", "-v", f"{root / PREFIX.lstrip('/')}:{PREFIX}:ro", ALMA9, f"{PREFIX}/bin/nim", "--version"], version))
         tree = root / PREFIX.lstrip("/")
         results.append(("deb: nimgrep has libpcre linked in", nimgrep_is_static(tree / "bin" / "nimgrep"), "libpcre.so named in bin/nimgrep"))
         results.append(check_nimgrep("deb: nimgrep finds a string", [tree / "bin" / "nimgrep", "-i", "PCRE", work / "sample.txt"]))
-        results.append(check_nimgrep("deb: nimgrep finds a string on glibc 2.34 (Rocky 9)", [
-            "docker", "run", "--rm", "-v", f"{tree}:{PREFIX}:ro", "-v", f"{work}:/w:ro", ROCKY9, f"{PREFIX}/bin/nimgrep", "-i", "PCRE", "/w/sample.txt"]))
+        results.append(check_nimgrep("deb: nimgrep finds a string on glibc 2.34 (Alma 9)", [
+            "docker", "run", "--rm", "-v", f"{tree}:{PREFIX}:ro", "-v", f"{work}:/w:ro", ALMA9, f"{PREFIX}/bin/nimgrep", "-i", "PCRE", "/w/sample.txt"]))
     rpms = sorted(out.glob("nim-*.rpm"))
     results.append(("rpm present", len(rpms) == 1, str(rpms)))
     if len(rpms) == 1:  # the rpm is not run (no rpm tools on the runner): only its lead is checked
