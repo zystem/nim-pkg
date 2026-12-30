@@ -167,9 +167,12 @@ def test_check_makes_the_folder_for_dpkg_deb(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pkg, "run", fake_run)
     monkeypatch.setattr(pkg, "check_one", lambda name, cmd, version: (name, True, ""))
+    monkeypatch.setattr(pkg, "check_nimgrep", lambda name, cmd, env=None: (name, True, ""))
+    monkeypatch.setattr(pkg, "nimgrep_is_static", lambda path: True)
     args = type("A", (), {"version": "2.4.2", "out": out, "work": tmp_path / "w" / "check", "junit": None})()
     pkg.cmd_check(args)
     assert seen == [True]
+    assert (tmp_path / "w" / "check" / "sample.txt").read_text(encoding="utf-8").startswith("hello pcre")
 
 
 def test_release_tag_has_the_release_number():
@@ -195,4 +198,35 @@ def test_container_runs_the_step_as_the_user_with_the_source_mounted():
 
 def test_rocky9_image_is_pinned_by_digest():
     assert "@sha256:" in pkg.ROCKY9
-    assert pkg.PKG_RELEASE == 3
+    assert pkg.PKG_RELEASE >= 3
+
+
+def test_nimgrep_with_libpcre_linked_in_is_told_from_the_usual_one(tmp_path):
+    usual, linked = tmp_path / "usual", tmp_path / "linked"
+    usual.write_bytes(b"\x7fELF...libpcre.so(.3|.1|)...")
+    linked.write_bytes(b"\x7fELF...no library name here...")
+    assert not pkg.nimgrep_is_static(usual)
+    assert pkg.nimgrep_is_static(linked)
+
+
+def test_stage_refuses_a_nimgrep_that_loads_libpcre(tmp_path):
+    src = tmp_path / "src"
+    for name in pkg.KEEP:
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        if name in ("bin", "config", "lib", "compiler"):
+            (src / name).mkdir(exist_ok=True)
+        else:
+            (src / name).write_text("x", encoding="utf-8")
+    for tool in pkg.TOOLS:
+        (src / "bin" / tool).write_bytes(b"x")
+    (src / "bin" / "nimgrep").write_bytes(b"...libpcre.so(.3|.1|)...")
+    with pytest.raises(SystemExit, match="libpcre"):
+        pkg.stage(src, tmp_path / "dest")
+    (src / "bin" / "nimgrep").write_bytes(b"linked in")
+    pkg.stage(src, tmp_path / "dest2")
+    assert (tmp_path / "dest2" / "bin" / "nimgrep").is_file()
+
+
+def test_nimgrep_is_built_again_with_libpcre_linked_in():
+    assert "-d:usePcreHeader" in pkg.NIMGREP_BUILD and "--passL:/usr/lib64/libpcre.a" in pkg.NIMGREP_BUILD
+    assert pkg.PKG_RELEASE == 4
