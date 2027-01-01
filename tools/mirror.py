@@ -124,6 +124,54 @@ def drift(crane, tag, digest):
     return ""
 
 
+def predicate_type(repo):
+    """The type of the attestation of a mirrored image (a copy of an upstream image, not a build of it)."""
+    return f"https://github.com/{repo}/attestations/mirror/v1"
+
+
+def has_attestation(gh, ref, repo):
+    """True when `gh attestation verify` accepts the mirror attestation of the image ref (registry/name@digest)."""
+    done = subprocess.run([gh, "attestation", "verify", f"oci://{ref}", "--repo", repo, "--predicate-type", predicate_type(repo)],
+                          capture_output=True, text=True, timeout=TIMEOUT, check=False)
+    return done.returncode == 0
+
+
+def cmd_attest_plan(argv):
+    """Print (and write to $GITHUB_OUTPUT) the listed images that have no attestation yet, as JSON."""
+    import json
+    import os
+    ap = argparse.ArgumentParser(prog="mirror.py attest-plan")
+    ap.add_argument("--file", default="mirror.txt", type=Path)
+    ap.add_argument("--owner", required=True)
+    ap.add_argument("--repo", required=True, help="owner/name of the repository that makes the attestations")
+    ap.add_argument("--gh", default=None, help="path of gh (default: found in PATH)")
+    args = ap.parse_args(argv)
+    gh = args.gh or shutil.which("gh")
+    if not OWNER_RE.match(args.owner) or not gh:
+        print("bad owner, or gh is not installed", file=sys.stderr)
+        return 2
+    try:
+        entries, _ = parse_file(args.file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        print(f"{args.file}: {err}", file=sys.stderr)
+        return 2
+    dest_repo = f"ghcr.io/{args.owner.lower()}/{DEST_NAME}"
+    missing = []
+    for tag, digest in entries:
+        try:
+            have = has_attestation(gh, f"{dest_repo}@{digest}", args.repo)
+        except subprocess.TimeoutExpired:
+            have = False
+        print(f"[{'has' if have else 'missing'}] {tag} {digest}")
+        if not have:
+            missing.append({"tag": tag, "digest": digest})
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(f"items={json.dumps(missing)}\n")
+    return 0
+
+
 def write_junit(path, results):
     suite = ET.Element("testsuite", name="mirror", tests=str(len(results)),
                        failures=str(sum(1 for r in results if r[1] == "fail")))
@@ -191,6 +239,8 @@ def main(argv=None):
         argv = sys.argv[1:]
     if argv[:1] == ["pr"]:
         return cmd_pr(argv[1:])
+    if argv[:1] == ["attest-plan"]:
+        return cmd_attest_plan(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--file", default="mirror.txt", type=Path, help="the list of '<tag> <digest>' (default mirror.txt)")
     ap.add_argument("--owner", required=True, help="owner of the ghcr.io package (lower-cased)")
