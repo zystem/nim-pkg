@@ -35,6 +35,13 @@ Status (2026-12-30): releases `-r3` of 2.4.2, 2.4.4, 2.2.14 and 1.6.20 were buil
 
 `mirror.txt` lists `<tag> <digest>` of upstream `nimlang/nim` images. The `mirror` workflow copies each one, registry to registry (`crane copy`), to `ghcr.io/zystem/nim-upstream:<tag>`, reads the digest back and fails when it differs, so the copy is the same manifest, byte for byte, and a pin by digest works against either registry. Lines `watch 2.4.*`, `watch 2.2.*` and `watch 1.6.*` (the older images are for projects that test against their floor version) make the daily run look at the tags of `nimlang/nim`: each new `x.y.z` that matches is copied, its digest is read back, and the workflow opens a pull request that adds its line to `mirror.txt` (a version that was listed is never changed by this; while that pull request is open the next run leaves it alone). That needs the setting "Allow GitHub Actions to create and approve pull requests" of the repository (it is off now). A daily run puts a tag back that was removed or changed; when the upstream tag has moved to another digest, the log says so and the listed one is kept. `tools/mirror.py` does the work (tests: `python3 -m pytest tests`); its results go to a JUnit XML file kept as a build artifact.
 
+**Attestations of the images** (added 2027-01-02; the workflows have not been run with it yet). `ghcr.io/zystem/nim:<version>-alpine` is built by the `build` workflow, and each image that passes its smoke test gets a signed SLSA provenance by digest (Build L2, not L3). An image published before that step has none: it gets one only if it is rebuilt, which changes its digest, so it is not done for the pinned ones. `ghcr.io/zystem/nim-upstream:<tag>` is a copy of an image that `nimlang/nim` publishes: the `mirror` workflow makes a signed attestation whose subject is the digest of that image and whose predicate (`https://github.com/zystem/nim-pkg/attestations/mirror/v1`) names the upstream image. It proves that this workflow, at a given commit, copied exactly that digest and read it back. It does not prove how upstream built the image. Check either one:
+
+```bash
+gh attestation verify oci://ghcr.io/zystem/nim:2.4.4-alpine@sha256:<digest> --repo zystem/nim-pkg
+gh attestation verify oci://ghcr.io/zystem/nim-upstream@sha256:<digest> --repo zystem/nim-pkg --predicate-type https://github.com/zystem/nim-pkg/attestations/mirror/v1
+```
+
 ```
 COPY --from=ghcr.io/zystem/nim-upstream:2.4.0@sha256:<digest of the line in mirror.txt> /opt/nim /opt/nim
 ```

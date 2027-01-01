@@ -174,3 +174,39 @@ def test_pr_stops_when_ls_remote_fails(monkeypatch, tmp_path):
     monkeypatch.setattr(mirror, "run_prog", lambda cmd: Done(128))
     with pytest.raises(RuntimeError):
         mirror.cmd_pr(args)
+
+
+def test_attest_plan_lists_only_images_without_an_attestation(monkeypatch, tmp_path, capsys):
+    f = tmp_path / "mirror.txt"
+    f.write_text(f"2.4.0 {D1}\n2.4.1 {D2}\n", encoding="utf-8")
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    asked = []
+
+    def fake_has(gh, ref, repo):
+        asked.append((ref, repo))
+        return ref.endswith(D1)
+
+    monkeypatch.setattr(mirror, "has_attestation", fake_has)
+    assert mirror.main(["attest-plan", "--file", str(f), "--owner", "Zystem", "--repo", "zystem/nim-pkg", "--gh", "gh"]) == 0
+    assert asked == [(f"ghcr.io/zystem/nim-upstream@{D1}", "zystem/nim-pkg"), (f"ghcr.io/zystem/nim-upstream@{D2}", "zystem/nim-pkg")]
+    import json
+    line = out.read_text().strip()
+    assert line.startswith("items=")
+    assert json.loads(line[len("items="):]) == [{"tag": "2.4.1", "digest": D2}]
+
+
+def test_has_attestation_asks_gh_for_the_mirror_predicate(monkeypatch):
+    seen = {}
+
+    class Done:
+        returncode = 1
+
+    def fake_run(cmd, **kw):
+        seen["cmd"] = cmd
+        return Done()
+
+    monkeypatch.setattr(mirror.subprocess, "run", fake_run)
+    assert mirror.has_attestation("gh", f"ghcr.io/o/nim-upstream@{D1}", "o/r") is False
+    assert seen["cmd"] == ["gh", "attestation", "verify", f"oci://ghcr.io/o/nim-upstream@{D1}", "--repo", "o/r",
+                           "--predicate-type", "https://github.com/o/r/attestations/mirror/v1"]
