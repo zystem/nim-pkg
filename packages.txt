@@ -3,13 +3,12 @@
 2.4.2
 # 2.4.0 is used by the CI of projects (nim-grpc tests 2.2.12, 2.2.14 and 2.4.0; it requires nim >= 2.2.12).
 2.4.0
-# Every patch of 2.2.x and 2.0.x, for libraries that must keep their list of supported Nim versions (owner's decision, 2027-01-01). 2.0.x and 2.2.0-2.2.10 were not built or run before.
+# Every patch of 2.2.x and 2.0.x, for libraries that must keep their list of supported Nim versions (owner's decision, 2027-01-01). 2.2.6 is left out: its nimgrep does not compile (koch tools, C error in pegs, run 53199642174, 2027-01-01). 2.0.x and 2.2.0-2.2.10 were not built or run before.
 2.2.16
 2.2.14
 2.2.12
 2.2.10
 2.2.8
-2.2.6
 2.2.4
 2.2.2
 2.2.0
