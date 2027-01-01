@@ -1,6 +1,9 @@
 # Nim versions to keep as packages (deb, rpm, AppImage), one per line. The version that nim-lang.org calls stable is built without being listed.
 # 2.4.2 is the one that nim-analyzer embeds.
 2.4.2
+# older versions that projects still use (nim-upstream and nim images in their workflows, read 2026-12-31)
+2.4.0
+2.2.4
 # the newest patch of each older line, for projects that are still on it (built and run by hand on amd64 on 2026-12-27: nim, nimble, nimgrep, nimpretty, nimsuggest, a program compiled and run)
 2.2.14
 1.6.20
